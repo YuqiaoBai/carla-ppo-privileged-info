@@ -1,0 +1,7 @@
+<?xml version="1.0" ?>
+<routes>
+  <route command="RoadOption.LANEFOLLOW" id="1" map="Town01">
+    <waypoint pitch="360.0" roll="0.0" x="92.4182357788086" y="317.2996826171875" yaw="269.99127197265625" z="0.0"/>
+    <waypoint pitch="0.0" roll="0.0" x="92.4182357788086" y="220.14096069335938" yaw="269.99127197265625" z="0.0"/>
+  </route>
+</routes>

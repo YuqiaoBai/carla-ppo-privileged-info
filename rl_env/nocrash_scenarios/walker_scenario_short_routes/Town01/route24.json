@@ -1,0 +1,1 @@
+{"available_scenarios": [{"Town01": [{"available_event_configurations": [], "scenario_type": "Scenario1"}, {"available_event_configurations": [], "scenario_type": "Scenario2"}, {"available_event_configurations": [{"transform": {"x": 338.7383728027344, "y": 280.451171875, "z": 0.0, "yaw": 270.03460693359375, "pitch": 360.0}}], "scenario_type": "Scenario3"}]}]}
