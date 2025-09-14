@@ -136,6 +136,9 @@ feature_dims = 515  # 潜在变量的维度大小, 图像的维度为512，测�
 enable_visualize = False  # 用于可视化的开关，感知模型的可视化
 vis_save_path = 'vis_result'
 
+# 特权信息设置
+use_privileged_info = True  # 是否为critic网络使用GRU预测的特权信息
+
 # model.py使用的参数
 path_to_conf_file = 'rl_agent/perception_model/checkpoint'  # 感知模型参数的路径
 hidden_dim = 128  # Actor-Critic的隐藏层的个数

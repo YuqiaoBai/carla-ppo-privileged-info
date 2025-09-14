@@ -21,7 +21,7 @@ class Agent(object):
     def get_latent_feature(self, state):
         """
         使用预训练的感知模型来获取潜在特征
-        输入state，输出潜在特征
+        输入state，输出潜在特征和特权信息
         """
         # rgb: (3, 256, 1024)
         image_np = np.array(state['rgb'], dtype=np.float32)
@@ -33,10 +33,40 @@ class Agent(object):
         image = torch.from_numpy(image_np).unsqueeze(0).to(self.all_config.device)
         # lidar:(1, lidar_seq, 256, 256)，现在 lidar_seq=1
         lidar = torch.from_numpy(lidar).unsqueeze(0).to(self.all_config.device)
+
+        # 准备输入参数给感知模型（use_tp=False时target_point不会被使用）
+        ego_vel = np.array([[state.get('speed', 0.0)]], dtype=np.float32)
+        ego_vel = torch.from_numpy(ego_vel).to(self.all_config.device)
+
+        # target_point不会被使用（use_tp=False），但forward方法仍需要这个参数
+        target_point_tensor = torch.zeros((1, 2), dtype=torch.float32, device=self.all_config.device)
+
+        # 使用当前状态中的实际command而不是假设的
+        current_command = state.get('command', 2)  # 默认为2（直行）
+        command = torch.zeros((1, 6), device=self.all_config.device)
+        if 0 <= current_command < 6:  # 确保命令索引合法
+            command[0, current_command] = 1.0
+
         with torch.no_grad():
-            # fused_features：(1, 512, 8, 8)
+            pred_wp, pred_target_speed, pred_checkpoint, pred_semantic, pred_bev_semantic, pred_depth, \
+            pred_bounding_box, attention_weights, pred_wp_1, selected_path = self.vae_model.forward(
+                image, lidar, target_point_tensor, ego_vel, command)
+
             fused_features = self.vae_model.get_latent_feature(rgb=image, lidar_bev=lidar)
             # print("fused_features shape:", fused_features.shape)
+
+            # 处理特权信息（不假设维度，动态计算）
+            privileged_info = None
+            if hasattr(self.all_config, 'use_privileged_info') and self.all_config.use_privileged_info:
+                if pred_wp is not None and pred_target_speed is not None:
+                    # 路径点展平：(batch_size, num_waypoints, 2) -> (batch_size, num_waypoints*2)
+                    waypoints_flat = pred_wp.view(pred_wp.shape[0], -1)
+                    # 速度概率：(batch_size, num_speed_classes)
+                    speed_probs = torch.softmax(pred_target_speed, dim=-1)
+                    # 拼接特权信息：动态维度
+                    privileged_info = torch.cat([waypoints_flat, speed_probs], dim=-1).squeeze(0)
+                    print(f"[DEBUG] Privileged info shape: {privileged_info.shape} (waypoints: {waypoints_flat.shape}, speed: {speed_probs.shape})")
+
             # 只在测试时获取感知模型中的交通灯状态
             red_state = False
             if not self.all_config.training:
@@ -63,10 +93,10 @@ class Agent(object):
                                                    pred_bb=pred_bounding_box,
                                                    pre_future_bbs=pred_future_bbs)
 
-        return fused_features, red_state
+        return fused_features, red_state, privileged_info
 
     @torch.inference_mode()
-    def act(self, latent_feature, measurements, command, observation):
+    def act(self, latent_feature, measurements, command, observation, privileged_info=None):
         """
         与环境进行交互的方法，用于采集数据
         """
@@ -93,14 +123,20 @@ class Agent(object):
             steer_ppo_model = self.model_dict['steer_ppo_' + str(command)]
             throttle_ppo_model = self.model_dict['throttle_ppo_' + str(command)]
             # steer_prob：（33,）steer_value:(1,)
-            steer_prob, steer_value = steer_ppo_model(steer_ppo_feature)  # 获取动作概率和状态价值
+            if privileged_info is not None and hasattr(steer_ppo_model, 'use_privileged_info') and steer_ppo_model.use_privileged_info:
+                steer_prob, steer_value = steer_ppo_model(steer_ppo_feature, privileged_info)
+            else:
+                steer_prob, steer_value = steer_ppo_model(steer_ppo_feature)  # 获取动作概率和状态价值
             steer_action_dist = Categorical(steer_prob)
             # steer_action：（1，)
             steer_action = steer_action_dist.sample()  # 在训练过程中，执行的动作是根据动作概率分布进行采样的，因此可能训练时失败率更高。
             # steer_action_log_probs:(1,)
             steer_action_log_prob = steer_action_dist.log_prob(steer_action)  # log_prob输入的维度要么为0，要么为1，不可以为2
             # throttle_prob：（3,）throttle_value:(1,)
-            throttle_prob, throttle_value = throttle_ppo_model(throttle_ppo_feature)
+            if privileged_info is not None and hasattr(throttle_ppo_model, 'use_privileged_info') and throttle_ppo_model.use_privileged_info:
+                throttle_prob, throttle_value = throttle_ppo_model(throttle_ppo_feature, privileged_info)
+            else:
+                throttle_prob, throttle_value = throttle_ppo_model(throttle_ppo_feature)
             throttle_action_dist = Categorical(throttle_prob)
             # throttle_action：（1,)
             throttle_action = throttle_action_dist.sample()

@@ -249,7 +249,7 @@ class GlobalConfig:
     self.predict_checkpoint_len = 10
 
     self.normalize_imagenet = True  # Whether to normalize the camera image by the imagenet distribution
-    self.use_wp_gru = False  # 是否使用 WP 输出 GRU。
+    self.use_wp_gru = True  # 是否使用 WP 输出 GRU。
 
     # Semantic Segmentation
     self.use_semantic = True  # Whether to use semantic segmentation as auxiliary loss
@@ -347,7 +347,7 @@ class GlobalConfig:
 
     self.extra_sensor_channels = 128  # 额外传感器嵌入的通道数
 
-    self.use_tp = True  # 是否使用目标点作为TransFuser的输入
+    self.use_tp = False  # 是否使用目标点作为TransFuser的输入（禁用以使GRU纯粹基于观测预测）
     # Unit meters. Points from the LiDAR higher than this threshold are discarded. Default uses all the points.
     self.max_height_lidar = 100.0
 

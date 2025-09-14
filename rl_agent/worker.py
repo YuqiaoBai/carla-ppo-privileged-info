@@ -109,7 +109,7 @@ def worker(device_id, rank, all_config, worker_switch, son_compute_done_counter,
         return
     command = state['command']
     measurements = state['measurements']
-    latent_feature, _ = agent.get_latent_feature(state)
+    latent_feature, _, privileged_info = agent.get_latent_feature(state)
     while True:
         """更新episode"""
         episode += 1
@@ -118,7 +118,7 @@ def worker(device_id, rank, all_config, worker_switch, son_compute_done_counter,
         '''收集一个episode的数据'''
         while True:
             '''与环境进行交互'''
-            action, action_log_prob, value, steer_lidar_feature, throttle_lidar_feature, latent_feature = agent.act(latent_feature, measurements, command, observation)
+            action, action_log_prob, value, steer_lidar_feature, throttle_lidar_feature, latent_feature = agent.act(latent_feature, measurements, command, observation, privileged_info)
             try:
                 state, reward, done, info, action_coverage, observation = env.step(action)
             except FunctionTimedOut:
@@ -155,7 +155,7 @@ def worker(device_id, rank, all_config, worker_switch, son_compute_done_counter,
 
             command = state['command']
             measurements = state['measurements']
-            latent_feature, _ = agent.get_latent_feature(state)
+            latent_feature, _, privileged_info = agent.get_latent_feature(state)
 
             '''如果done为真，即一个trajectory结束，则重置环境'''
             if done:
@@ -168,7 +168,7 @@ def worker(device_id, rank, all_config, worker_switch, son_compute_done_counter,
                     return
                 command = state['command']
                 measurements = state['measurements']
-                latent_feature, _ = agent.get_latent_feature(state)
+                latent_feature, _, privileged_info = agent.get_latent_feature(state)
                 # 记录一个trajectory的steer和throttle奖励
                 logger.log("steer reward:{}, throttle reward:{} \n".format(steer_trajectory_reward, throttle_trajectory_reward))
                 steer_trajectory_reward = 0
@@ -185,7 +185,7 @@ def worker(device_id, rank, all_config, worker_switch, son_compute_done_counter,
         episode_reward = 0
 
         """使用一个episode的数据来更新agent网络"""
-        _, _, last_value, _, _, _ = agent.act(latent_feature, measurements, command, observation)
+        _, _, last_value, _, _, _ = agent.act(latent_feature, measurements, command, observation, privileged_info)
         last_steer_value, last_throttle_value = [last_value[0], last_value[1]]
         steer_buffer.compute_gae_rewards(last_steer_value)
         throttle_buffer.compute_gae_rewards(last_throttle_value)

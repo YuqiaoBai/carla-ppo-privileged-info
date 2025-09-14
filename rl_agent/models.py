@@ -59,7 +59,10 @@ def create_model(all_config, load_vae=False):
             throttle_encoder.train()
         model_dict['throttle_encoder_' + str(_command)] = throttle_encoder
 
-        ppo_model_steer = ActorCritic(all_config.feature_dims, all_config.steer_num_output, all_config.hidden_dim)
+        # 检查是否使用特权信息
+        use_privileged = getattr(all_config, 'use_privileged_info', False)
+        ppo_model_steer = ActorCritic(all_config.feature_dims, all_config.steer_num_output,
+                                     all_config.hidden_dim, use_privileged_info=use_privileged)
         ppo_model_steer.to(all_config.device)
         if _command in all_config.freeze_model or all_config.freeze_steer:
             ppo_model_steer.eval()
@@ -68,7 +71,8 @@ def create_model(all_config, load_vae=False):
             ppo_model_steer.train()
         model_dict['steer_ppo_' + str(_command)] = ppo_model_steer
 
-        ppo_model_throttle = ActorCritic(all_config.feature_dims, all_config.throttle_num_output, all_config.hidden_dim)
+        ppo_model_throttle = ActorCritic(all_config.feature_dims, all_config.throttle_num_output,
+                                        all_config.hidden_dim, use_privileged_info=use_privileged)
         ppo_model_throttle.to(all_config.device)
         if _command in all_config.freeze_model:
             ppo_model_throttle.eval()
@@ -114,9 +118,12 @@ class Encoder(nn.Module):
 class ActorCritic(nn.Module):
     """
     ppo agent的actor网络和value网络
+    支持critic网络使用特权信息（GRU预测的路径点和速度）
     """
-    def __init__(self, num_input, num_output, hidden_dim=128):
+    def __init__(self, num_input, num_output, hidden_dim=128, use_privileged_info=False, privileged_dim=20):
         super(ActorCritic, self).__init__()
+
+        self.use_privileged_info = use_privileged_info
 
         # todo：将ReLU激活函数更改为Tanh激活函数，stable-baseline默认使用tanh激活函数
         # todo：将actor网络的前两次的gain从0.01改为了1.0，最后一个保持不变
@@ -133,13 +140,34 @@ class ActorCritic(nn.Module):
         )
 
         # critic
-        self.critic = nn.Sequential(
-            ActorCritic.orthogonal_init(nn.Linear(num_input, hidden_dim), gain=1.0),
-            nn.ReLU(),
-            ActorCritic.orthogonal_init(nn.Linear(hidden_dim, hidden_dim), gain=1.0),
-            nn.ReLU(),
-            ActorCritic.orthogonal_init(nn.Linear(hidden_dim, 1), gain=1.0),
-        )
+        if self.use_privileged_info:
+            # 常规特征处理分支
+            self.critic_feature_branch = nn.Sequential(
+                ActorCritic.orthogonal_init(nn.Linear(num_input, hidden_dim), gain=1.0),
+                nn.ReLU(),
+            )
+
+            # 特权信息处理分支
+            self.critic_privileged_branch = nn.Sequential(
+                ActorCritic.orthogonal_init(nn.Linear(privileged_dim, hidden_dim//2), gain=1.0),
+                nn.ReLU(),
+            )
+
+            # 融合网络
+            self.critic_fusion = nn.Sequential(
+                ActorCritic.orthogonal_init(nn.Linear(hidden_dim + hidden_dim//2, hidden_dim), gain=1.0),
+                nn.ReLU(),
+                ActorCritic.orthogonal_init(nn.Linear(hidden_dim, 1), gain=1.0),
+            )
+        else:
+            # 原始critic网络
+            self.critic = nn.Sequential(
+                ActorCritic.orthogonal_init(nn.Linear(num_input, hidden_dim), gain=1.0),
+                nn.ReLU(),
+                ActorCritic.orthogonal_init(nn.Linear(hidden_dim, hidden_dim), gain=1.0),
+                nn.ReLU(),
+                ActorCritic.orthogonal_init(nn.Linear(hidden_dim, 1), gain=1.0),
+            )
 
     @staticmethod
     def orthogonal_init(layer, gain=1.0):
@@ -149,8 +177,18 @@ class ActorCritic(nn.Module):
         nn.init.constant_(layer.bias, 0)
         return layer
 
-    def forward(self, x):
+    def forward(self, x, privileged_info=None):
         """前向传播"""
         prob = self.actor(x)  # actor网络输出动作概率
-        value = self.critic(x)  # critic网络输出状态价值
+
+        if self.use_privileged_info and privileged_info is not None:
+            # 使用特权信息的critic网络
+            feature_out = self.critic_feature_branch(x)
+            privileged_out = self.critic_privileged_branch(privileged_info)
+            fused_feature = torch.cat([feature_out, privileged_out], dim=-1)
+            value = self.critic_fusion(fused_feature)
+        else:
+            # 原始critic网络
+            value = self.critic(x)  # critic网络输出状态价值
+
         return prob, value
